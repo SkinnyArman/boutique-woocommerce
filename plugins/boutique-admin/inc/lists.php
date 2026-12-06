@@ -218,24 +218,32 @@ function boutique_products_page() {
 	$paged = max( 1, (int) ( $_GET['paged'] ?? 1 ) );
 	$per   = 24;
 
-	$all = wc_get_products( [ 'status' => [ 'publish', 'draft', 'pending', 'private' ], 'limit' => -1, 'orderby' => 'date', 'order' => 'DESC', 'type' => [ 'variable', 'simple' ] ] );
+	// Tab counts and the filtered list are ID-only queries; only the products shown on this page are
+	// loaded (with hundreds of products, loading every product and its sizes made this page slow).
+	// Same-second products tie on date: ID breaks the tie, so an item stays on its page between visits.
+	$base    = [ 'type' => [ 'variable', 'simple' ], 'limit' => -1, 'return' => 'ids', 'orderby' => [ 'date' => 'DESC', 'ID' => 'DESC' ] ];
+	$not_pub = [ 'draft', 'pending', 'private' ];
+	$on_sale = array_map( 'intval', wc_get_product_ids_on_sale() );
 	$tabs = [
-		'all'     => [ 'همه', fn( $p ) => true ],
-		'publish' => [ 'در سایت', fn( $p ) => 'publish' === $p->get_status() ],
-		'draft'   => [ 'پیش‌نویس', fn( $p ) => 'publish' !== $p->get_status() ],
-		'out'     => [ 'تمام‌شده', fn( $p ) => 'publish' === $p->get_status() && 0 === boutique_product_stock_summary( $p )[0] ],
-		'sale'    => [ 'حراج', fn( $p ) => $p->is_on_sale() ],
+		'all'     => [ 'همه', [ 'status' => array_merge( [ 'publish' ], $not_pub ) ] ],
+		'publish' => [ 'در سایت', [ 'status' => [ 'publish' ] ] ],
+		'draft'   => [ 'پیش‌نویس', [ 'status' => $not_pub ] ],
+		'out'     => [ 'تمام‌شده', [ 'status' => [ 'publish' ], 'stock_status' => 'outofstock' ] ], // a variable product is "outofstock" when no size is left
+		'sale'    => [ 'حراج', [ 'status' => array_merge( [ 'publish' ], $not_pub ), 'include' => $on_sale ?: [ 0 ] ] ],
 	];
-	$tab = isset( $tabs[ $tab ] ) ? $tab : 'all';
-	$counts = array_map( fn( $t ) => count( array_filter( $all, $t[1] ) ), $tabs );
+	$tab    = isset( $tabs[ $tab ] ) ? $tab : 'all';
+	$counts = array_map( fn( $t ) => count( wc_get_products( $base + $t[1] ) ), $tabs );
 
-	$list = array_values( array_filter( $all, $tabs[ $tab ][1] ) );
-	if ( $cat ) { $list = array_values( array_filter( $list, fn( $p ) => has_term( $cat, 'product_cat', $p->get_id() ) ) ); }
-	if ( '' !== $q ) { $list = array_values( array_filter( $list, fn( $p ) => false !== mb_stripos( $p->get_name(), $q ) ) ); }
-	$total = count( $list );
+	$ids = wc_get_products( $base + $tabs[ $tab ][1] + ( $cat ? [ 'category' => [ $cat ] ] : [] ) );
+	if ( '' !== $q && $ids ) {
+		global $wpdb;
+		$hit = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_title LIKE %s", '%' . $wpdb->esc_like( $q ) . '%' ) ) );
+		$ids = array_values( array_intersect( $ids, $hit ) );
+	}
+	$total = count( $ids );
 	// Back from editing on the last page, which publishing/deleting may have emptied: show the new last page.
 	$paged = min( $paged, max( 1, (int) ceil( $total / $per ) ) );
-	$list  = array_slice( $list, ( $paged - 1 ) * $per, $per );
+	$list  = array_values( array_filter( array_map( 'wc_get_product', array_slice( $ids, ( $paged - 1 ) * $per, $per ) ) ) );
 	$cats  = get_terms( [ 'taxonomy' => 'product_cat', 'hide_empty' => false, 'exclude' => [ (int) get_option( 'default_product_cat' ) ] ] );
 	$keep  = array_filter( [ 'tab' => $tab, 'cat' => $cat, 'q' => $q ] );
 	$here  = $keep + ( $paged > 1 ? [ 'paged' => $paged ] : [] );   // this exact page, for «ویرایش» → save → back here

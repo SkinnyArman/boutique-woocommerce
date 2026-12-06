@@ -28,6 +28,7 @@ require_once __DIR__ . '/inc/receipts.php';
 require_once __DIR__ . '/inc/bale.php';
 require_once __DIR__ . '/inc/customer-emails.php';
 require_once __DIR__ . '/inc/lists.php';
+require_once __DIR__ . '/inc/speed.php';
 require_once __DIR__ . '/inc/app.php';
 
 add_action( 'admin_enqueue_scripts', function ( $hook ) {
