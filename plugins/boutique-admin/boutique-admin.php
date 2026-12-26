@@ -26,6 +26,7 @@ require_once __DIR__ . '/inc/tracking.php';
 require_once __DIR__ . '/inc/delivery.php';
 require_once __DIR__ . '/inc/receipts.php';
 require_once __DIR__ . '/inc/bale.php';
+require_once __DIR__ . '/inc/zarinpal.php';
 require_once __DIR__ . '/inc/customer-emails.php';
 require_once __DIR__ . '/inc/lists.php';
 require_once __DIR__ . '/inc/speed.php';

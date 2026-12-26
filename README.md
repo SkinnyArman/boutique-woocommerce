@@ -21,7 +21,7 @@ A complete Persian (RTL) online shop on WordPress + WooCommerce, with a simplifi
 
   Unrelated menus, notices and upsells are removed.
 - **Built for how Iranian shops actually sell:**
-  - card-to-card payment with receipt upload
+  - online payment through Zarinpal, and card-to-card with receipt upload
   - «استعلام قیمت» products (price on request via Telegram)
   - courier (پیک) inside your city, plus in-store pickup
   - order tracking by order number and mobile
@@ -174,6 +174,7 @@ Run the tests before every deploy and after every WordPress, WooCommerce or plug
 | `14-seo` | Titles, descriptions, previews, store/product/FAQ schema, sitemap, robots.txt |
 | `15-receipts` | Card details after ordering; receipt upload (non-images refused, file not public) |
 | `16`–`20` | Free shipping, Bale/Telegram alerts, customer emails, order lists, home-screen app |
+| `23-zarinpal` | Online payment against a scripted Zarinpal: lost answers, closed tabs, double payments, sold out, forged returns, two callbacks at once, and the customer's journey |
 
 ## How it's built
 
@@ -188,7 +189,16 @@ Run the tests before every deploy and after every WordPress, WooCommerce or plug
 
 **Delivery.** The courier (پیک) is offered only inside `courier_city`, and the customer pays the rider on delivery. Customers can share a GPS location or a Neshan, Balad or Google Maps link. The owner gets «نشان» and «کپی برای پیک» buttons. In-store pickup is offered everywhere and goes «آماده شد» → «تحویل داده شد».
 
-**Payments.** With card-to-card, the customer sees the card number and amount after ordering. They then upload the receipt or send it on Telegram, WhatsApp or Bale. Receipts are kept out of public reach (`uploads/boutique-receipts/`, blocked by `.htaccess`). Unpaid orders cancel themselves after 24 hours and their stock is released. A bank gateway can be added once you have eNamad.
+**Payments.** With card-to-card, the customer sees the card number and amount after ordering. They then upload the receipt or send it on Telegram, WhatsApp or Bale. Receipts are kept out of public reach (`uploads/boutique-receipts/`, blocked by `.htaccess`). Unpaid orders cancel themselves after 24 hours and their stock is released.
+
+**Online payment (Zarinpal).** `plugins/boutique-admin/inc/zarinpal.php` (money logic, explained at the top) and `zarinpal-gateway.php` (checkout option and settings).
+
+- **Switch it on:** ووکامرس ← پیکربندی ← پرداخت‌ها ← زرین‌پال: enter the merchant code, tick «فعال», save. Saving checks the code with Zarinpal. The code is stored in the site's database; never put it in a file or in git.
+- **Test mode is automatic:** `localhost` always uses Zarinpal's sandbox, a real domain always uses the real gateway. There is no switch to forget.
+- **An order is paid only after Zarinpal confirms it** to the server. Payments the site can't fulfil (sold at the till meanwhile, cancelled, price changed) are never confirmed, so the bank returns the money by itself.
+- **Customers who pay but don't come back** are found by a job every 5 minutes. It needs WordPress's cron to really run every 5 minutes (a server cron job calling `wp-cron.php`).
+- **Refunds are made by hand** in Zarinpal's panel; «امروز» lists what still has to go back.
+- **Before a release** pay through their real test server: `node tests/sandbox-zarinpal.js`.
 
 ## Deploying
 

@@ -44,9 +44,12 @@ test.describe('صفحه «امروز»', () => {
     expect(stockOf(vid)).toBe(before);
   });
 
-  test('سایز تمام‌شده در فهرست «تمام‌شده» دیده می‌شود', async ({ page }) => {
+  test('فهرست تمام‌شده‌ها در «امروز» نیست (تقریباً همه لباس‌ها تک‌سایزند)؛ در «موجودی» هست', async ({ page }) => {
     await login(page, 'manager');
-    const row = page.locator('.b-table tr', { hasText: 'لباس تست خودکار' }).filter({ hasText: 'مشکی' }).first();
-    await expect(row.locator('.b-stock.is-out')).toHaveText('تمام شد');
+    await page.goto('/wp-admin/admin.php?page=boutique-today');
+    await expect(page.locator('#b-pickup')).toBeVisible();
+    await expect(page.locator('.b-wrap')).not.toContainText(/رو به اتمام|فقط یکی مانده/);
+    await page.goto(`/wp-admin/admin.php?page=boutique-stock&product=${fixture().id}`);
+    await expect(page.locator('.b-wrap')).toContainText('تمام شد');
   });
 });

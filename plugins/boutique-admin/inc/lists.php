@@ -48,7 +48,7 @@ add_action( 'admin_menu', function () {
 function boutique_order_tabs() {
 	return [
 		'all'        => [ 'همه', [ 'status' => array_keys( wc_get_order_statuses() ) ] ],
-		'onhold'     => [ 'منتظر واریز', [ 'status' => [ 'on-hold', 'pending' ] ] ],
+		'onhold'     => [ 'منتظر واریز', [ 'status' => [ 'on-hold', 'pending' ] ], fn( $o ) => ! boutique_zp_is_unpaid( $o ) && ! boutique_zp_paid_chip( $o ) ],
 		'ship'       => [ 'آماده ارسال', [ 'status' => [ 'processing' ] ], fn( $o ) => ! boutique_order_is_pickup( $o ) ],
 		'pickup'     => [ 'تحویل حضوری', [ 'status' => [ 'processing' ] ], fn( $o ) => boutique_order_is_pickup( $o ) ],
 		'done'       => [ 'ارسال / تحویل شده', [ 'status' => [ 'completed' ] ] ],
@@ -57,8 +57,9 @@ function boutique_order_tabs() {
 }
 
 function boutique_status_chip( WC_Order $o ) {
+	if ( $chip = boutique_zp_status_chip( $o ) ) { return $chip; }
 	$map = [
-		'pending' => [ 'منتظر واریز', 'is-wait' ], 'on-hold' => [ 'منتظر واریز', 'is-wait' ],
+		'pending' => boutique_zp_is_unpaid( $o ) ? [ 'آنلاین، پرداخت نشده', 'is-off' ] : [ 'منتظر واریز', 'is-wait' ], 'on-hold' => [ 'منتظر واریز', 'is-wait' ],
 		'processing' => [ boutique_order_is_pickup( $o ) ? ( boutique_pickup_ready_at( $o ) ? 'آماده؛ منتظر مشتری' : 'تحویل حضوری' ) : 'آماده ارسال', 'is-go' ],
 		'completed' => [ 'instore' === $o->get_created_via() ? 'فروش حضوری' : ( boutique_order_is_pickup( $o ) ? 'تحویل داده شد' : 'ارسال شد' ), 'is-done' ],
 		'cancelled' => [ 'لغو شده', 'is-off' ], 'failed' => [ 'ناموفق', 'is-off' ], 'refunded' => [ 'برگشت وجه', 'is-off' ],

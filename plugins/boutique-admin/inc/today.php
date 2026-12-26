@@ -6,6 +6,7 @@ defined( 'ABSPATH' ) || exit;
 
 add_action( 'admin_menu', function () {
 	$waiting = count( wc_get_orders( [ 'status' => [ 'on-hold', 'processing' ], 'limit' => 50, 'return' => 'ids' ] ) );
+	$waiting += boutique_zp_refunds_due( true );
 	$badge   = $waiting ? ' <span class="awaiting-mod"><span class="pending-count">' . (int) $waiting . '</span></span>' : '';
 	add_menu_page( 'امروز', 'امروز' . $badge, 'manage_woocommerce', 'boutique-today', 'boutique_today_page', 'dashicons-store', 2 );
 } );
@@ -80,7 +81,7 @@ function boutique_order_line( WC_Order $o ) {
 	<div class="b-order__meta">
 		<span class="b-order__total"><?php echo esc_html( boutique_money( $o->get_total() ) ); ?></span>
 		<?php if ( $shipping ) : ?><span class="b-chip"><?php echo esc_html( $shipping ); ?></span><?php endif; ?>
-		<span class="b-chip"><?php echo esc_html( $o->get_payment_method_title() ); ?></span>
+		<?php echo boutique_zp_paid_chip( $o ) ?: '<span class="b-chip">' . esc_html( $o->get_payment_method_title() ) . '</span>'; ?>
 	</div>
 	<?php
 }
@@ -102,25 +103,15 @@ function boutique_today_page() {
 		'instore' === $o->get_created_via() ? $instore++ : $online++;
 	}
 
-	$to_confirm = wc_get_orders( [ 'status' => 'on-hold', 'limit' => 30, 'orderby' => 'date', 'order' => 'ASC' ] );
+	// Paid online but something is off: shown on its own at the top (zarinpal.php), not in these lists.
+	$fine       = fn( $o ) => ! $o->get_meta( '_boutique_zp_odd' );
+	$to_confirm = array_filter( wc_get_orders( [ 'status' => 'on-hold', 'limit' => 30, 'orderby' => 'date', 'order' => 'ASC' ] ), $fine );
 	$processing = array_filter(
 		wc_get_orders( [ 'status' => 'processing', 'limit' => 60, 'orderby' => 'date', 'order' => 'ASC' ] ),
-		fn( $o ) => 'instore' !== $o->get_created_via()
+		fn( $o ) => 'instore' !== $o->get_created_via() && $fine( $o )
 	);
 	$to_ship = array_filter( $processing, fn( $o ) => ! boutique_order_is_pickup( $o ) );
 	$pickups = array_filter( $processing, 'boutique_order_is_pickup' );
-
-	// Sizes that are gone or about to be.
-	$low = [];
-	foreach ( wc_get_products( [ 'status' => 'publish', 'limit' => -1, 'type' => [ 'variable', 'simple' ] ] ) as $p ) {
-		$kids = $p->is_type( 'variable' ) ? array_map( 'wc_get_product', $p->get_children() ) : [ $p ];
-		foreach ( array_filter( $kids ) as $k ) {
-			if ( ! $k->managing_stock() ) { continue; }
-			$q = (int) $k->get_stock_quantity();
-			if ( $q <= 1 ) { $low[] = [ $p, $k, $q ]; }
-		}
-	}
-	usort( $low, fn( $a, $b ) => $a[2] <=> $b[2] );
 
 	$done   = sanitize_key( $_GET['done'] ?? '' );
 	$notice = [ 'processing' => 'واریز تأیید شد؛ سفارش به «آماده ارسال» یا «تحویل حضوری» رفت.', 'ready' => 'ثبت شد؛ مشتری در «پیگیری سفارش» می‌بیند که سفارش آماده است. یک تماس هم بگیرید.', 'completed' => 'ثبت شد؛ مشتری در «پیگیری سفارش» وضعیت جدید را می‌بیند.', 'cancelled' => 'سفارش لغو شد و موجودی برگشت.' ][ $done ] ?? '';
@@ -140,6 +131,7 @@ function boutique_today_page() {
 		<?php if ( $notice ) : ?><div class="notice notice-success is-dismissible b-notice"><p><?php echo esc_html( $notice ); ?></p></div><?php endif; ?>
 
 		<?php boutique_app_card(); ?>
+		<?php do_action( 'boutique_today_top' ); // paid orders with a problem, refunds to make: zarinpal.php ?>
 
 		<section class="b-stats" aria-label="خلاصه امروز">
 			<div class="b-stat b-stat--hero"><span>فروش امروز</span><strong><?php echo esc_html( boutique_money( $sum ) ); ?></strong></div>
@@ -175,7 +167,7 @@ function boutique_today_page() {
 						<?php boutique_order_line( $o ); ?>
 						<div class="b-order__ship"><?php echo wp_kses_post( $o->get_formatted_shipping_address() ?: $o->get_formatted_billing_address() ); ?></div>
 						<?php if ( boutique_order_is_courier( $o ) ) { boutique_location_actions( $o ); } ?>
-						<div class="b-order__actions"><?php boutique_step_form( $o, 'completed', 'تحویل پیک شد', 'b-btn', true ); ?></div>
+						<div class="b-order__actions"><?php boutique_step_form( $o, 'completed', 'تحویل پیک شد', 'b-btn', true ); boutique_zp_cancel_form( $o ); ?></div>
 					</article>
 				<?php endforeach; endif; ?>
 			</section>
@@ -195,49 +187,14 @@ function boutique_today_page() {
 					<div class="b-order__actions">
 						<?php if ( ! $ready ) {
 							boutique_step_form( $o, 'ready', 'آماده شد' );
+							boutique_zp_cancel_form( $o );
 						} else {
 							boutique_step_form( $o, 'completed', 'تحویل داده شد' );
-							boutique_step_form( $o, 'cancelled', 'لغو', 'b-btn b-btn--quiet', false, 'سفارش لغو شود؟ لباس دوباره موجود می‌شود.' );
+							boutique_zp_cancel_form( $o ) || boutique_step_form( $o, 'cancelled', 'لغو', 'b-btn b-btn--quiet', false, 'سفارش لغو شود؟ لباس دوباره موجود می‌شود.' );
 						} ?>
 					</div>
 				</article>
 			<?php endforeach; endif; ?>
-		</section>
-
-		<section class="b-panel" aria-labelledby="b-stock">
-			<h2 id="b-stock">تمام‌شده یا رو به اتمام <span class="b-count"><?php echo esc_html( boutique_fa_digits( count( $low ) ) ); ?></span></h2>
-			<?php if ( ! $low ) : ?>
-				<p class="b-empty">همه سایزها موجودند.</p>
-			<?php else :
-				$out  = array_values( array_filter( $low, fn( $r ) => $r[2] <= 0 ) );
-				$last = array_values( array_filter( $low, fn( $r ) => $r[2] > 0 ) );
-				$table = function ( array $rows ) { ?>
-					<table class="b-table">
-						<thead><tr><th scope="col">لباس</th><th scope="col">رنگ / سایز</th><th scope="col">موجودی</th><th scope="col"><span class="screen-reader-text">ویرایش</span></th></tr></thead>
-						<tbody>
-						<?php foreach ( array_slice( $rows, 0, 60 ) as [ $p, $k, $q ] ) : ?>
-							<tr>
-								<td><?php echo esc_html( $p->get_name() ); ?></td>
-								<td><?php echo esc_html( boutique_variation_label( $k ) ?: '—' ); ?></td>
-								<td><span class="b-stock <?php echo $q <= 0 ? 'is-out' : 'is-low'; ?>"><?php echo $q <= 0 ? 'تمام شد' : 'فقط ' . esc_html( boutique_fa_digits( $q ) ); ?></span></td>
-								<td><a href="<?php echo esc_url( boutique_stock_url( $p->get_id() ) ); ?>">ویرایش موجودی</a></td>
-							</tr>
-						<?php endforeach; ?>
-						</tbody>
-					</table>
-				<?php };
-				if ( $out ) {
-					$table( $out );
-				} else {
-					echo '<p class="b-empty">هیچ سایزی تمام نشده.</p>';
-				}
-				if ( $last ) : ?>
-					<details class="b-more">
-						<summary>فقط یکی مانده: <?php echo esc_html( boutique_fa_digits( count( $last ) ) ); ?> مورد</summary>
-						<?php $table( $last ); ?>
-					</details>
-				<?php endif;
-			endif; ?>
 		</section>
 
 		<p class="b-foot"><a href="<?php echo esc_url( boutique_orders_page_url() ); ?>">همه سفارش‌ها</a> · <a href="<?php echo esc_url( boutique_products_page_url() ); ?>">همه لباس‌ها</a> · <a href="<?php echo esc_url( admin_url( 'admin.php?page=boutique-reports' ) ); ?>">گزارش فروش</a></p>

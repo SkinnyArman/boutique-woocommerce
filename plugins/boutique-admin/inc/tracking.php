@@ -19,6 +19,9 @@ function boutique_track_state( WC_Order $o ) {
 	switch ( $o->get_status() ) {
 		case 'pending':
 		case 'on-hold':
+			if ( boutique_zp_is_unpaid( $o ) && ! boutique_zp_unsettled( $o ) ) {
+				return [ 0, 'پرداخت نشده', 'پرداخت آنلاین این سفارش کامل نشده است. اگر پرداخت نشود، سفارش خودکار لغو می‌شود.' ];
+			}
 			return [ 0, 'در انتظار تأیید پرداخت', 'پرداخت شما بررسی می‌شود. بعد از تأیید، سفارش آماده می‌شود.' ];
 		case 'processing':
 			if ( $pickup && function_exists( 'boutique_pickup_ready_at' ) && boutique_pickup_ready_at( $o ) ) {
@@ -138,6 +141,7 @@ add_shortcode( 'boutique_track', function () {
 					<li class="b-track__total"><span>مجموع</span><span><?php echo wp_kses_post( wc_price( $order->get_total() ) ); ?></span></li>
 				</ul>
 			</section>
+			<?php if ( boutique_zp_is_unpaid( $order ) && ! boutique_zp_unsettled( $order ) && $order->needs_payment() ) : ?><p><a class="button" href="<?php echo esc_url( $order->get_checkout_payment_url() ); ?>">پرداخت سفارش</a></p><?php endif; ?>
 			<?php if ( function_exists( 'boutique_receipt_box' ) ) { boutique_receipt_box( $order, boutique_track_url( $order->get_id() ) ); } ?>
 		<?php endif; ?>
 	</div>

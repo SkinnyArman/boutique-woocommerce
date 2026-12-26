@@ -97,7 +97,7 @@ function boutique_reports_page() {
 	$prev = boutique_report_data( $prevS->getTimestamp(), $start->getTimestamp() );
 	$avg  = $d['count'] ? $d['sum'] / $d['count'] : 0;
 
-	$waiting = wc_get_orders( [ 'status' => 'on-hold', 'limit' => -1 ] );
+	$waiting = array_filter( wc_get_orders( [ 'status' => 'on-hold', 'limit' => -1 ] ), fn( $o ) => ! boutique_zp_paid_chip( $o ) );   // card-to-card only
 	$wsum    = array_sum( array_map( fn( $o ) => (float) $o->get_total(), $waiting ) );
 
 	// Change vs previous period, in words.
