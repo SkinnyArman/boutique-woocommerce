@@ -58,11 +58,23 @@ function boutique_notify_one( $ch, $chat_id, $text ) {
 	return boutique_bale_call( 'sendMessage', [ 'chat_id' => $chat_id, 'text' => $text ], 10, $ch );
 }
 
+/** Quiet time while someone tests the shop: ends by itself at this timestamp (never more than an hour away). */
+function boutique_notify_muted() {
+	$left = (int) get_option( 'boutique_notify_mute_until', 0 ) - time();
+	return $left > 0 && $left <= HOUR_IN_SECONDS;
+}
+
 /**
  * Send a text to every connected chat on every channel (one failing doesn't stop the other).
  * $retry: on failure try again after 2, 4, 8, 16 s, then hand it to the background queue.
  */
 function boutique_bale_send( $text, $only = null, $retry = false ) {
+	if ( $retry && boutique_notify_muted() ) {                            // kept, so a real order in between isn't lost
+		$held   = (array) get_option( 'boutique_notify_held', [] );
+		$held[] = [ 'at' => time(), 'text' => $text ];
+		update_option( 'boutique_notify_held', array_slice( $held, -50 ), false );
+		return true;
+	}
 	$capture = get_option( 'boutique_bale_capture' );
 	$result  = new WP_Error( 'no_chat', 'هنوز به هیچ حسابی وصل نشده.' );
 	$sent    = false;

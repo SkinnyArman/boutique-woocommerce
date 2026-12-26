@@ -84,6 +84,20 @@ test.describe.serial('اعلان بله', () => {
     php("delete_option('boutique_tg_chats'); delete_option('boutique_tg_asked'); delete_option('boutique_bale_fake_updates');");
   });
 
+  test('بی‌صدا برای آزمایش: نگه داشته می‌شود و خودش تمام می‌شود؛ پیام آزمایشی همیشه می‌رود', () => {
+    const out = JSON.parse(php(`
+      $n = fn() => count((array) get_option('boutique_bale_outbox', [])); delete_option('boutique_notify_held'); $start = $n(); $r = [];
+      update_option('boutique_notify_mute_until', time() + 900, false);
+      boutique_bale_send('در سکوت', null, true); $r['muted'] = $n() - $start; $r['held'] = get_option('boutique_notify_held')[0]['text'];
+      boutique_bale_send('دکمه آزمایش'); $r['button'] = $n() - $start;
+      update_option('boutique_notify_mute_until', time() - 1, false);
+      boutique_bale_send('بعد از سکوت', null, true); $r['after'] = $n() - $start;
+      update_option('boutique_notify_mute_until', time() + 10 * DAY_IN_SECONDS, false); $r['wrong_time'] = boutique_notify_muted();
+      delete_option('boutique_notify_mute_until'); delete_option('boutique_notify_held');
+      echo "\\n" . wp_json_encode($r);`).split('\n').pop());
+    expect(out).toEqual({ muted: 0, held: 'در سکوت', button: 1, after: 2, wrong_time: false });
+  });
+
   test('ارسال ناموفق: ۲، ۴، ۸، ۱۶ ثانیه دوباره؛ بعد صف پس‌زمینه تا ۳۰ دقیقه، بعد رها', () => {
     php("delete_option('boutique_bale_outbox'); delete_option('boutique_notify_queue'); delete_option('boutique_notify_dropped');");
     // Fails 3 times, 4th try (after 2+4+8 s) gets through: delivered, nothing queued.
