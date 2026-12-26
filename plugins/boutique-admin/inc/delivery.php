@@ -250,6 +250,10 @@ add_action( 'woocommerce_calculated_shipping', function () {
 	WC()->customer->save();
 } );
 
+// Cart: + and − (or typing a number) update the cart by themselves. Blocksy has this built in, along with
+// hiding the «update cart» button; this class switches it on.
+add_filter( 'blocksy:woocommerce:cart:wrapper-class', fn( $class ) => $class . ' ct-cart-auto-update' );
+
 // Open/close the address dialog (the cart totals are re-rendered by AJAX, so delegate).
 add_action( 'wp_footer', function () {
 	if ( ! function_exists( 'is_cart' ) || ! is_cart() ) { return; }
