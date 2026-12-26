@@ -165,7 +165,8 @@ function boutique_jsonld( array $data ) {
 
 add_action( 'wp_head', function () {
 	if ( is_front_page() ) {
-		boutique_jsonld( [ '@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => get_bloginfo( 'name' ), 'url' => home_url( '/' ), 'inLanguage' => 'fa-IR' ] );
+		// The name Google shows above our results: it falls back to the second name before the bare domain.
+		boutique_jsonld( [ '@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => get_bloginfo( 'name' ), 'alternateName' => boutique_shop( 'name_latin' ), 'url' => home_url( '/' ), 'inLanguage' => 'fa-IR' ] );
 	}
 	if ( is_front_page() || is_page( 'contact' ) ) { boutique_jsonld( boutique_store_schema() ); }
 }, 3 );
