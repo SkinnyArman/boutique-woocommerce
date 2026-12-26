@@ -178,6 +178,13 @@ test('زرین‌پال: صاحب مغازه همه حالت‌ها را در «
     await row('#b-refund', paid).locator('button').click();
     await expect(row('#b-refund', paid)).toHaveCount(0);
     expect(status(paid)).toBe('refunded');
+    // A refund is a record of its own among the orders: every page must still open.
+    for (const p of ['boutique-today', 'boutique-orders', 'boutique-orders&tab=done', 'boutique-reports']) {
+      expect((await page.goto(`/wp-admin/admin.php?page=${p}`)).status(), p).toBe(200);
+      await expect(page.locator('h1.b-title'), p).toBeVisible();
+    }
+    await page.goto(today);
+    await expect(page.locator('#b-ship')).toBeVisible();
   } finally {
     php(`foreach ([${[paid, unpaid, gone, clash]}] as $i) { $o = wc_get_order($i); if ($o) $o->delete(true); }`);
   }

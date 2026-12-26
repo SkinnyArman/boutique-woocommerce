@@ -102,6 +102,7 @@ function boutique_today_page() {
 
 	// Same definition as «گزارش»: unconfirmed card-to-card (on-hold) isn't a sale yet.
 	$today_orders = wc_get_orders( [
+		'type'         => 'shop_order',   // without this WooCommerce also returns refunds, which aren't orders
 		'status'       => [ 'processing', 'completed' ],
 		'date_created' => '>=' . $start,
 		'limit'        => -1,
@@ -114,9 +115,9 @@ function boutique_today_page() {
 
 	// Paid online but something is off: shown on its own at the top (zarinpal.php), not in these lists.
 	$fine       = fn( $o ) => ! $o->get_meta( '_boutique_zp_odd' );
-	$to_confirm = array_filter( wc_get_orders( [ 'status' => 'on-hold', 'limit' => 30, 'orderby' => 'date', 'order' => 'ASC' ] ), $fine );
+	$to_confirm = array_filter( wc_get_orders( [ 'type' => 'shop_order', 'status' => 'on-hold', 'limit' => 30, 'orderby' => 'date', 'order' => 'ASC' ] ), $fine );
 	$processing = array_filter(
-		wc_get_orders( [ 'status' => 'processing', 'limit' => 60, 'orderby' => 'date', 'order' => 'ASC' ] ),
+		wc_get_orders( [ 'type' => 'shop_order', 'status' => 'processing', 'limit' => 60, 'orderby' => 'date', 'order' => 'ASC' ] ),
 		fn( $o ) => 'instore' !== $o->get_created_via() && $fine( $o )
 	);
 	$to_ship = array_filter( $processing, fn( $o ) => ! boutique_order_is_pickup( $o ) );
