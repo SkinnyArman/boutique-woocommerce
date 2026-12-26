@@ -209,6 +209,10 @@ test.describe('زرین‌پال: مسیر مشتری', () => {
     await expect(page.locator('.blockUI')).toHaveCount(0);
     await expect(page.locator(`#payment_method_${ID}`)).toBeChecked();             // offered first, already selected
     await expect(page.locator('#place_order')).toHaveText('پرداخت');
+    const mark = page.locator(`label[for="payment_method_${ID}"] img[alt="زرین‌پال"]`);
+    await expect(mark).toBeVisible();
+    expect(await mark.evaluate((i) => i.naturalWidth > 0 && new URL(i.src).origin === location.origin)).toBe(true);   // loaded, from our own site
+    if (process.env.SHOT) for (const w of [1280, 390]) { await page.setViewportSize({ width: w, height: 900 }); await page.locator('#payment').screenshot({ path: `${process.env.SHOT}-${w}.png` }); }
     if (!(await page.isChecked('#terms'))) await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/bank=\/pg\/StartPay\/S/, { timeout: 30_000 });

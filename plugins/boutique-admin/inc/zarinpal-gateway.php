@@ -14,6 +14,7 @@ class Boutique_Zarinpal_Gateway extends WC_Payment_Gateway {
 		$this->method_description = boutique_zp_sandbox()
 			? 'این یک کپی آزمایشی است: پرداخت‌ها به محیط تست زرین‌پال می‌روند و پول واقعی جابه‌جا نمی‌شود.'
 			: 'پرداخت با همه کارت‌های بانکی. سفارش فقط بعد از تأیید زرین‌پال «پرداخت‌شده» می‌شود.';
+		$this->icon               = BOUTIQUE_ADMIN_URL . 'assets/zarinpal.svg'; // our own copy: checkout loads nothing from other sites
 		$this->order_button_text  = 'پرداخت';
 		$this->init_form_fields();
 		$this->init_settings();
@@ -60,6 +61,12 @@ class Boutique_Zarinpal_Gateway extends WC_Payment_Gateway {
 		if ( ! $per ) { return false; }
 		$rial = (int) round( (float) $this->get_order_total() * $per );
 		return 0 === $rial || ( $rial >= BOUTIQUE_ZP_MIN_RIAL && $rial <= BOUTIQUE_ZP_MAX_RIAL );
+	}
+
+	/** The mark beside the title, named «زرین‌پال» for screen readers (WooCommerce would repeat the title). */
+	public function get_icon() {
+		$img = '<img src="' . esc_url( $this->icon ) . '" alt="زرین‌پال" width="31" height="28">';
+		return apply_filters( 'woocommerce_gateway_icon', $img, $this->id );
 	}
 
 	public function process_payment( $order_id ) {
