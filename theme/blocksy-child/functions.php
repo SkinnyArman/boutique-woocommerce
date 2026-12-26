@@ -14,6 +14,7 @@ require_once __DIR__ . '/inc/seo.php';
 require_once __DIR__ . '/inc/faq.php';
 require_once __DIR__ . '/inc/darkmode.php';
 require_once __DIR__ . '/inc/app.php';
+require_once __DIR__ . '/inc/enamad.php';
 
 /* -------------------------------------------------------------------------
  * Styles: parent first, then ours (so our tokens win).
