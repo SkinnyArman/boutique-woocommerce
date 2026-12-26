@@ -72,6 +72,7 @@ add_shortcode( 'boutique_hero', function () {
 			$photos[] = $p;
 		}
 	}
+	boutique_prime_images( array_map( fn( $p ) => $p->get_image_id(), $photos ) );
 	// Interleave so each column mixes evening and casual pieces.
 	$cols = [ [], [], [] ];
 	foreach ( $photos as $i => $p ) { $cols[ $i % 3 ][] = $p; }
@@ -166,15 +167,69 @@ add_shortcode( 'boutique_sale', function () {
 } );
 
 /* ----------------------------------------------------------- Categories */
+/**
+ * For every category: how many of its products are in stock, and its newest product's photo.
+ * [ term_id => [ 'n' => 12, 'img' => attachment id ], ... ]; a parent includes its subcategories.
+ *
+ * Asking WooCommerce category by category made the home page take 25 seconds on the live host: stock
+ * status then comes from the big postmeta table, which that host reads very slowly. This reads it once,
+ * from WooCommerce's own small product table, and keeps the answer until any product changes.
+ */
+function boutique_category_stats() {
+	static $stats = null;
+	if ( null !== $stats ) { return $stats; }
+	$version = WC_Cache_Helper::get_transient_version( 'product' );                    // WooCommerce renews it whenever a product or its stock changes
+	$saved   = get_transient( 'boutique_cat_stats' );
+	if ( is_array( $saved ) && $version === ( $saved['v'] ?? '' ) ) { return $stats = $saved['s']; }
+
+	global $wpdb;
+	$rows  = $wpdb->get_results( "SELECT p.ID, tt.term_id
+		FROM {$wpdb->posts} p
+		JOIN {$wpdb->term_relationships} tr ON tr.object_id = p.ID
+		JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'product_cat'
+		WHERE p.post_type = 'product' AND p.post_status = 'publish'
+		ORDER BY p.post_date DESC, p.ID DESC" );
+	$stock = array_flip( $wpdb->get_col( "SELECT product_id FROM {$wpdb->wc_product_meta_lookup} WHERE stock_status = 'instock'" ) );
+	$stats = $newest = $seen = $up = [];
+	foreach ( $rows as $r ) {
+		$up[ $r->term_id ] ??= array_merge( [ (int) $r->term_id ], get_ancestors( (int) $r->term_id, 'product_cat', 'taxonomy' ) );
+		foreach ( $up[ $r->term_id ] as $id ) {
+			$newest[ $id ] ??= (int) $r->ID;                                                // rows come newest first
+			$stats[ $id ]  ??= [ 'n' => 0, 'img' => 0 ];
+			if ( isset( $stock[ $r->ID ] ) && empty( $seen[ $id ][ $r->ID ] ) ) {
+				$seen[ $id ][ $r->ID ] = true;                                                // in a category and its parent: once
+				$stats[ $id ]['n']++;
+			}
+		}
+	}
+	update_meta_cache( 'post', array_unique( array_values( $newest ) ) );
+	foreach ( $newest as $id => $product ) { $stats[ $id ]['img'] = (int) get_post_meta( $product, '_thumbnail_id', true ); }
+	set_transient( 'boutique_cat_stats', [ 'v' => $version, 's' => $stats ], DAY_IN_SECONDS );
+	return $stats;
+}
+
+// Changes that don't renew WooCommerce's product version: deleting, (un)publishing, moving between categories.
+$boutique_cats_forget = fn() => delete_transient( 'boutique_cat_stats' );
+add_action( 'transition_post_status', fn( $new, $old, $post ) => $new !== $old && 'product' === $post->post_type ? $boutique_cats_forget() : null, 10, 3 );
+add_action( 'set_object_terms', fn( $id, $terms, $tt, $tax ) => 'product_cat' === $tax ? $boutique_cats_forget() : null, 10, 4 );
+foreach ( [ 'created_product_cat', 'edited_product_cat', 'delete_product_cat' ] as $boutique_hook ) { add_action( $boutique_hook, $boutique_cats_forget ); }
+
+/** Load many photos' data in two queries instead of two per photo. */
+function boutique_prime_images( array $ids ) {
+	$ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+	if ( $ids ) { _prime_post_caches( $ids, false, true ); }
+}
+
 /** Top-level categories that have at least one in-stock product: [ [WP_Term, in-stock count], ... ], most first. */
 function boutique_stocked_categories() {
 	$out   = [];
 	$terms = get_terms( [ 'taxonomy' => 'product_cat', 'hide_empty' => true, 'parent' => 0, 'exclude' => [ (int) get_option( 'default_product_cat' ) ] ] );
 	foreach ( is_wp_error( $terms ) ? [] : $terms as $t ) {
-		$n = count( wc_get_products( [ 'status' => 'publish', 'limit' => -1, 'return' => 'ids', 'category' => [ $t->slug ], 'stock_status' => 'instock' ] ) );
+		$n = boutique_category_stats()[ $t->term_id ]['n'] ?? 0;
 		if ( $n ) { $out[] = [ $t, $n ]; }
 	}
 	usort( $out, fn( $a, $b ) => $b[1] <=> $a[1] );
+	boutique_prime_images( array_map( fn( $r ) => boutique_category_image_id( $r[0] ), $out ) );
 	return $out;
 }
 
@@ -362,8 +417,7 @@ function boutique_categories_url() {
 function boutique_category_image_id( WP_Term $t ) {
 	$thumb = (int) get_term_meta( $t->term_id, 'thumbnail_id', true );
 	if ( $thumb ) { return $thumb; }
-	$p = wc_get_products( [ 'status' => 'publish', 'limit' => 1, 'category' => [ $t->slug ], 'orderby' => 'date', 'order' => 'DESC' ] );
-	return $p ? (int) $p[0]->get_image_id() : 0;
+	return boutique_category_stats()[ $t->term_id ]['img'] ?? 0;
 }
 
 add_shortcode( 'boutique_all_categories', function () {
@@ -373,6 +427,7 @@ add_shortcode( 'boutique_all_categories', function () {
 		'orderby'  => 'meta_value_num', 'meta_key' => 'order',
 	] );
 	if ( is_wp_error( $terms ) || ! $terms ) { return ''; }
+	boutique_prime_images( array_map( 'boutique_category_image_id', $terms ) );
 	ob_start(); ?>
 	<ul class="b-allcats" role="list">
 		<?php foreach ( $terms as $t ) : $img = boutique_category_image_id( $t ); ?>
