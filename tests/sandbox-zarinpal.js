@@ -2,6 +2,7 @@
  * Pays two orders through Zarinpal's real test server (fake money, needs internet):
  *   node tests/sandbox-zarinpal.js [folder for screenshots]
  * 1. a normal payment; 2. the customer pays and closes the tab, and only the 5-minute job can find it.
+ * Then the owner cancels each one and the money goes back ("reverse").
  */
 const { chromium } = require('@playwright/test');
 const cfg = require('./playwright.config.js');
@@ -46,6 +47,10 @@ const shots = process.argv[2];
     const o = phpJson(`$o = wc_get_order(${id}); echo "\\n" . json_encode(['status' => $o->get_status(), 'ref' => $o->get_transaction_id(), 'toman' => (float) $o->get_total(), 'attempts' => array_values(boutique_zp_attempts($o))]);`);
     const ok = o.status === 'processing' && o.ref && o.attempts[0].rial === o.toman * 10;
     failed ||= !ok;
+    const back = phpJson(`$r = boutique_zp_cancel_and_return(wc_get_order(${id}), 'لغو'); $o = boutique_zp_fresh(${id}); [ $c, $d ] = boutique_zp_call('inquiry', ['authority' => array_key_first(boutique_zp_attempts($o))]);
+      echo "\\n" . json_encode(['result' => $r, 'status' => $o->get_status(), 'zarinpal' => $d['status'] ?? $c]);`);
+    failed ||= back.result !== 'done';
+    console.log(back.result === 'done' ? '✓' : '✘', 'money back:', JSON.stringify(back));
     console.log(ok ? '✓' : '✘', closeTab ? 'paid, then closed the tab:' : 'normal payment:', JSON.stringify(o));
   };
 

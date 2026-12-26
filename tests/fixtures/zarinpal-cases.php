@@ -148,5 +148,28 @@ $stock( 5 );
 // 20. A percentage coupon can leave a fraction of a toman.
 $free(); $id = $order(); $o = wc_get_order( $id ); $o->set_total( 1234567.55 ); $out['fraction'] = [ 'rial' => boutique_zp_rial( $o ) ]; $o->set_currency( 'USD' ); $out['fraction']['usd'] = boutique_zp_rial( $o );
 
+// 21. The owner cancels a paid order and the money goes back.
+$buy  = function ( $ref ) use ( $free, $stock, $order, $auth, $go, $say, $paid ) { $free(); $stock( 5 ); $id = $order(); $a = $auth(); $go( $id, $a ); $say( $paid( $ref ) ); boutique_zp_settle( $id, $a ); return [ $id, $a ]; };
+$back = fn( $id ) => boutique_zp_cancel_and_return( boutique_zp_fresh( $id ), 'لغو' );
+$sts  = fn( $x ) => [ 'code' => 100, 'status' => $x ];
+[ $id, $a ] = $buy( 2101 ); $say( [ 'code' => 100, 'message' => 'Reversed' ] ); $r = $back( $id ); $body = $zp_calls[0][1]; $c1 = $did(); $say( $paid( 2101, 101 ) );
+$out['back_ok'] = [ 'r' => $r, 'calls' => $c1, 'same' => $body['authority'] === $a, 'refresh' => boutique_zp_settle( $id, $a ), 'refresh_calls' => $did(), 'stock' => $stock(), 'total' => (float) wc_get_order( $id )->get_total_refunded() ] + $see( $id );
+// Too late: Zarinpal isn't even asked. Bank can't / IP not registered: a clear no.
+[ $id, $a ] = $buy( 2102 ); boutique_zp_put( boutique_zp_fresh( $id ), $a, [ 'paid_at' => time() - 1900 ] ); $say(); $out['back_late'] = [ 'can' => boutique_zp_reversible( boutique_zp_fresh( $id ) ), 'r' => $back( $id ), 'calls' => $did() ] + $see( $id );
+[ $id, $a ] = $buy( 2103 ); $say( [ 'code' => -62 ], $sts( 'VERIFIED' ) ); $out['back_ip'] = [ 'r' => $back( $id ), 'waiting' => boutique_zp_returning( boutique_zp_fresh( $id ) ), 'notes' => implode( ' ', wp_list_pluck( wc_get_order_notes( [ 'order_id' => $id ] ), 'content' ) ) ] + $see( $id );
+// The answer got lost, but it had gone through: Zarinpal's record says so.
+[ $id, $a ] = $buy( 2104 ); $say( 'down', $sts( 'REVERSED' ) ); $out['back_lost'] = [ 'r' => $back( $id ), 'calls' => $did() ] + $see( $id );
+// No answer at all: wait, then the cron job hears it went back / that it didn't.
+[ $id, $a ] = $buy( 2105 ); $say( 'down', 'down' ); $r = $back( $id ); $w = boutique_zp_returning( boutique_zp_fresh( $id ) ); $say( $sts( 'REVERSED' ) ); boutique_zp_reverse_check( $id ); $out['back_cron'] = [ 'r' => $r, 'waiting' => $w ] + $see( $id );
+[ $id, $a ] = $buy( 2106 ); $say( 'down', $sts( 'VERIFIED' ) ); $r = $back( $id ); $say( $sts( 'VERIFIED' ) ); boutique_zp_reverse_check( $id ); $w1 = boutique_zp_returning( boutique_zp_fresh( $id ) );
+boutique_zp_owed_set( boutique_zp_fresh( $id ), 2106, [ 'asked' => time() - 700 ] ); $say( $sts( 'VERIFIED' ) ); boutique_zp_reverse_check( $id ); $out['back_not'] = [ 'r' => $r, 'waiting' => [ $w1, boutique_zp_returning( boutique_zp_fresh( $id ) ) ] ] + $see( $id );
+// Pressed twice: nothing more is sent. A refunded order set to cancelled again owes nothing.
+[ $id, $a ] = $buy( 2107 ); $say( [ 'code' => 100 ] ); $back( $id ); $say(); $r = boutique_zp_reverse( $id ); boutique_zp_fresh( $id )->update_status( 'cancelled' ); $out['back_twice'] = [ 'r' => $r, 'calls' => $did() ] + $see( $id );
+// Paid twice, then cancelled: both go back; if only one can, the other stays on the list.
+$two = function ( $x, $y ) use ( $free, $stock, $order, $auth, $go, $say, $paid, $ok, $sts ) { $free(); $stock( 5 ); $id = $order(); $a = $auth(); $b = $auth(); $go( $id, $a ); $say( $sts( 'IN_BANK' ), $ok( $b ) ); boutique_zp_start( $id );
+	$say( 'html', 'down' ); boutique_zp_settle( $id, $a ); $say( 'html', 'down' ); boutique_zp_settle( $id, $b ); $say( $paid( $x ), $paid( $y ) ); boutique_zp_settle( $id, $a ); boutique_zp_settle( $id, $b ); return $id; };
+$id = $two( 2108, 2109 ); $say( [ 'code' => 100 ], [ 'code' => 100 ] ); $out['back_both'] = [ 'r' => $back( $id ), 'calls' => $did() ] + $see( $id );
+$id = $two( 2110, 2111 ); $say( [ 'code' => 100 ], [ 'code' => -60 ], $sts( 'VERIFIED' ) ); $out['back_half'] = [ 'r' => $back( $id ) ] + $see( $id );
+
 foreach ( $made as $id ) { $o = wc_get_order( $id ); if ( $o ) { wc_release_stock_for_order( $o ); $o->delete( true ); } }
 echo "\n" . wp_json_encode( $out ) . "\n";

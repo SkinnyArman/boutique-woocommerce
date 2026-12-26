@@ -77,6 +77,23 @@ test.describe('زرین‌پال: منطق پول', () => {
     expect(c.cancelled_late.after).toMatchObject({ status: 'cancelled', refund: { 999: { rial: 8000000 } } });
   });
 
+  test('لغو و برگرداندن پول: خودکار تا ۳۰ دقیقه، وگرنه یادآور؛ هیچ‌وقت دو بار', () => {
+    const owes = (ref) => ({ [ref]: { rial: 8000000 } });
+    expect(c.back_ok).toMatchObject({ r: 'done', calls: ['reverse'], same: true, status: 'refunded', refund: null, states: ['returned'], stock: 5 });
+    expect(c.back_ok.total).toBeGreaterThan(0);
+    expect(c.back_ok).toMatchObject({ refresh: 'paid', refresh_calls: [] });             // refreshing the old page takes nothing
+    expect(c.back_late).toMatchObject({ can: false, r: 'manual', calls: [], status: 'cancelled', refund: owes(2102) });
+    expect(c.back_ip).toMatchObject({ r: 'manual', waiting: false, status: 'cancelled', refund: owes(2103) });
+    expect(c.back_ip.notes).toContain('آی‌پی سرور سایت');
+    expect(c.back_lost).toMatchObject({ r: 'done', calls: ['reverse', 'inquiry'], status: 'refunded', refund: null });
+    expect(c.back_cron).toMatchObject({ r: 'unclear', waiting: true, status: 'refunded', refund: null });
+    expect(c.back_not).toMatchObject({ r: 'unclear', waiting: [true, false], status: 'cancelled', refund: owes(2106) });
+    expect(c.back_twice).toMatchObject({ calls: [], refund: null, states: ['returned'] });
+    expect(c.back_both).toMatchObject({ r: 'done', calls: ['reverse', 'reverse'], status: 'refunded', refund: null, states: ['returned', 'returned'] });
+    expect(c.back_half).toMatchObject({ r: 'manual', status: 'cancelled', refund: owes(2110), states: ['paid', 'returned'] });
+    expect(c.back_half.refund[2111]).toBeUndefined();
+  });
+
   test('شروع پرداخت: سقف درگاه، قطعی، لباس نگه‌داشته‌شده برای دیگری، عوض شدن سبد', () => {
     expect(c.cap).toMatchObject({ error: true, calls: ['request'], status: 'pending' });
     expect(c.cap.notes).toContain('سقف تراکنش');
@@ -116,7 +133,7 @@ test('زرین‌پال: صاحب مغازه همه حالت‌ها را در «
   const [paid, unpaid, gone, clash] = phpJson(`add_filter('pre_wp_mail', '__return_true'); $out = []; $n = 0;
     $mk = function ($name) use (&$out) { $o = wc_create_order(['created_via' => 'checkout']); $o->add_product(wc_get_product(${vid}), 1); $o->set_billing_first_name($name); $o->set_billing_phone('09120000000');
       $o->set_payment_method('${ID}'); $o->set_payment_method_title('پرداخت آنلاین'); $o->calculate_totals(false); $o->save(); $out[] = $o->get_id(); return $o; };
-    $pay = function ($o, $ref) use (&$n) { $a = 'S' . str_pad((string) ++$n, 35, '0', STR_PAD_LEFT); boutique_zp_put($o, $a, ['rial' => boutique_zp_rial($o), 'asked' => time()]); boutique_zp_complete($o->get_id(), $a, $ref, ''); };
+    $pay = function ($o, $ref) use (&$n) { $a = 'S' . str_pad((string) ++$n, 35, '0', STR_PAD_LEFT); boutique_zp_put($o, $a, ['rial' => boutique_zp_rial($o), 'asked' => time()]); boutique_zp_complete($o->get_id(), $a, $ref, ''); $o = wc_get_order($o->get_id()); boutique_zp_put($o, $a, ['paid_at' => time() - 3600]); };
     $o = $mk('الف'); $pay($o, '301'); $mk('ب'); $o = $mk('پ'); $o->update_status('cancelled'); $pay(wc_get_order($o->get_id()), '303');
     $o = $mk('ت'); $pay($o, '304'); $o = wc_get_order($o->get_id()); $o->update_meta_data('_boutique_zp_odd', 'لباس هم‌زمان در فروشگاه فروخته شد'); $o->save();
     echo "\\n" . json_encode($out);`);
@@ -151,8 +168,9 @@ test('زرین‌پال: صاحب مغازه همه حالت‌ها را در «
     page.on('dialog', (d) => { asked = d.message(); d.accept(); });
     await row('#b-odd', clash).locator('button', { hasText: 'لغو و برگرداندن پول' }).click();
     await expect(page.locator('#b-odd')).toHaveCount(0);
-    expect(asked).toContain('باید این پول را از پنل زرین‌پال برگردانید');
-    await row('#b-ship', paid).locator('button', { hasText: 'لغو سفارش' }).click();
+    expect(asked).toContain('باید خودتان این پول را از پنل زرین‌پال برگردانید');   // paid an hour ago
+    await expect(page.locator('.b-notice')).toContainText('پول خودکار برنگشت');
+    await row('#b-ship', paid).locator('button', { hasText: 'لغو و برگرداندن پول' }).click();
     for (const [id, ref] of [[clash, '304'], [paid, '301']]) await expect(row('#b-refund', id)).toContainText(ref);
     await page.goto('/wp-admin/admin.php?page=boutique-orders');
     await expect(card(paid)).toContainText('پول باید برگردد');

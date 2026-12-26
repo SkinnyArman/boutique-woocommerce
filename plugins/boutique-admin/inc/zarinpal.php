@@ -21,10 +21,13 @@
  *   - One lock per order: a double refresh, two tabs, or the callback and the cron job at the same
  *     moment can't process a payment twice.
  *   - Customers who pay but never come back (closed tab, lost signal) are found every 5 minutes.
+ *   - Money goes back by itself only when the owner presses «لغو و برگرداندن پول», and only in the first
+ *     30 minutes (Zarinpal's "reverse": whole payment, no fee, needs this server's IP in their panel).
+ *     Otherwise the order stays on her «برگرداندن پول» list until she has done it in Zarinpal's panel.
  *
  * Each trip to the bank is an "attempt", kept on the order in _boutique_zp_attempts:
  *   authority => [ rial, at, asked (verify sent, answer unknown), state, ref, card ]
- *   state: open → paid | refused (we didn't take it) | dead (never paid) | unknown (needs a human)
+ *   state: open → paid → returned (given back) | refused (we didn't take it) | dead (never paid) | unknown (needs a human)
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -33,6 +36,7 @@ const BOUTIQUE_ZP_MIN_RIAL  = 10000;          // 1,000 toman
 const BOUTIQUE_ZP_MAX_RIAL  = 1000000000;     // 100,000,000 toman per payment (Zarinpal error -41)
 const BOUTIQUE_ZP_BANK_TIME = 30 * MINUTE_IN_SECONDS;   // how long someone may still be at the bank
 const BOUTIQUE_ZP_GIVE_UP   = DAY_IN_SECONDS;           // stop asking about an attempt after this
+const BOUTIQUE_ZP_REVERSE   = 30 * MINUTE_IN_SECONDS;   // Zarinpal takes a payment back only this long
 
 /* ================================================================= Settings */
 
@@ -98,6 +102,10 @@ function boutique_zp_reason( $code ) {
 		-17 => 'سطح حساب زرین‌پال کافی نیست',
 		-18 => 'دامنه سایت با دامنه ثبت‌شده در زرین‌پال یکی نیست',
 		-19 => 'زرین‌پال تراکنش‌های این درگاه را بسته است؛ با پشتیبانی تماس بگیرید',
+		-60 => 'بانک این پرداخت را خودکار برنمی‌گرداند',
+		-61 => 'زرین‌پال این پرداخت را قابل برگشت نمی‌داند',
+		-62 => 'آی‌پی سرور سایت در پنل زرین‌پال ثبت نشده',
+		-63 => 'بیشتر از ۳۰ دقیقه از پرداخت گذشته',
 	][ (int) $code ] ?? 'خطای زرین‌پال با کد ' . (int) $code;
 }
 
@@ -299,6 +307,7 @@ function boutique_zp_settle( $order_id, $authority ) {
 		$a = $o ? ( boutique_zp_attempts( $o )[ $authority ] ?? null ) : null;
 		if ( ! $a ) { return 'none'; }                                                 // incl. a real authority from another order
 		if ( 'paid' === $a['state'] || 'refused' === $a['state'] ) { return $a['state']; }
+		if ( 'returned' === $a['state'] ) { return 'paid'; }                           // it was paid; the thank-you page says it went back
 
 		if ( ! $a['asked'] ) {
 			$why = boutique_zp_refusal( $o, $a );
@@ -344,7 +353,7 @@ function boutique_zp_complete( $order_id, $authority, $ref, $card ) {
 	}
 	$a = boutique_zp_attempts( $o )[ $authority ];
 	boutique_zp_log( "order $order_id: paid, authority $authority, ref $ref" );
-	$paid = [ 'state' => 'paid', 'asked' => 0, 'ref' => $ref, 'card' => $card ];
+	$paid = [ 'state' => 'paid', 'asked' => 0, 'ref' => $ref, 'card' => $card, 'paid_at' => time() ];
 
 	// This very payment is already on the order: we stopped halfway last time. Only finish the paperwork.
 	if ( $o->get_date_paid() && $o->get_transaction_id() === $ref ) {
@@ -452,7 +461,9 @@ add_filter( 'do_shortcode_tag', fn( $html, $tag ) => 'boutique_track' === $tag ?
 add_action( 'woocommerce_thankyou', function ( $order_id ) {
 	$o = $order_id ? wc_get_order( $order_id ) : null;
 	if ( ! $o || BOUTIQUE_ZP_ID !== $o->get_payment_method() ) { return; }
-	if ( $o->get_date_paid() ) {
+	if ( $o->has_status( 'refunded' ) ) {
+		echo '<div class="b-receipt"><h2>پول برگردانده شد</h2><p>این سفارش لغو شده و مبلغ آن به کارتی که با آن پرداخت کردید برمی‌گردد.</p></div>';
+	} elseif ( $o->get_date_paid() ) {
 		echo '<p class="b-receipt__done" role="status"><strong>پرداخت انجام شد ✓</strong> کد پیگیری: <bdi dir="ltr">' . esc_html( $o->get_transaction_id() ) . '</bdi></p>';
 	} elseif ( boutique_zp_unsettled( $o ) || isset( $_GET['zp_auth'] ) ) {
 		$auth = sanitize_text_field( wp_unslash( $_GET['zp_auth'] ?? '' ) );
@@ -514,6 +525,10 @@ add_action( 'boutique_zp_cron', function () {
 	foreach ( $ids as $id ) {
 		if ( time() > $end ) { break; }
 		boutique_zp_recheck( $id, 2 * MINUTE_IN_SECONDS );
+	}
+	foreach ( boutique_zp_refunds_due() as $o ) {                                      // did an unanswered refund go through?
+		if ( time() > $end ) { break; }
+		if ( boutique_zp_returning( $o ) ) { boutique_zp_reverse_check( $o->get_id() ); }
 	}
 } );
 add_action( 'init', function () {
@@ -579,10 +594,11 @@ function boutique_zp_owe( WC_Order $o, $ref, $rial, $why ) {
 
 add_action( 'woocommerce_order_status_changed', function ( $id, $from, $to, $o ) {
 	if ( BOUTIQUE_ZP_ID !== $o->get_payment_method() ) { return; }
-	if ( 'cancelled' === $to && $o->get_date_paid() && $o->get_transaction_id() ) {
+	if ( 'cancelled' === $to && 'refunded' !== $from && $o->get_date_paid() && $o->get_transaction_id() ) {
 		$rial = array_column( boutique_zp_attempts( $o ), 'rial', 'ref' )[ $o->get_transaction_id() ] ?? boutique_zp_rial( $o );   // what they paid, not what the order says now
 		boutique_zp_owe( $o, $o->get_transaction_id(), $rial, 'سفارش لغو شد' );
 		$o->save_meta_data();
+		if ( boutique_zp_giving_back() ) { return; }                                   // about to be tried automatically, which reports by itself
 		$o->add_order_note( 'این سفارش آنلاین پرداخت شده بود. پول خودکار برنمی‌گردد: از پنل زرین‌پال (کد پیگیری ' . $o->get_transaction_id() . ') آن را برگردانید.' );
 		boutique_zp_alert( '💳 سفارش #' . boutique_fa_digits( $id ) . ' که لغو شد آنلاین پرداخت شده بود. ' . boutique_money( $rial / 10 ) . ' را از پنل زرین‌پال به مشتری برگردانید.' );
 	} elseif ( 'cancelled' === $from && in_array( $to, [ 'processing', 'completed' ], true ) ) {
@@ -593,6 +609,147 @@ add_action( 'woocommerce_order_status_changed', function ( $id, $from, $to, $o )
 	}
 	if ( ( 'on-hold' === $from || in_array( $to, [ 'cancelled', 'completed' ], true ) ) && $o->get_meta( '_boutique_zp_odd' ) ) { $o->delete_meta_data( '_boutique_zp_odd' ); $o->save_meta_data(); }   // the owner decided
 }, 10, 4 );
+
+/* ---------------------------------------------------- Giving the money back */
+
+/** Which trip to the bank does this tracking code belong to? */
+function boutique_zp_authority_of( WC_Order $o, $ref ) {
+	foreach ( boutique_zp_attempts( $o ) as $authority => $a ) {
+		if ( (string) $a['ref'] === (string) $ref ) { return (string) $authority; }
+	}
+	return '';
+}
+
+function boutique_zp_owed( WC_Order $o ) {
+	return array_filter( (array) $o->get_meta( '_boutique_zp_refund' ), 'is_array' );
+}
+
+/** Change one payment on the "money to return" list; null takes it off. */
+function boutique_zp_owed_set( WC_Order $o, $ref, $change ) {
+	$list = boutique_zp_owed( $o );
+	if ( null === $change ) { unset( $list[ $ref ] ); }
+	elseif ( isset( $list[ $ref ] ) ) { $list[ $ref ] = $change + $list[ $ref ]; }
+	$list ? $o->update_meta_data( '_boutique_zp_refund', $list ) : $o->delete_meta_data( '_boutique_zp_refund' );
+	$o->save_meta_data();
+}
+
+/** Can Zarinpal still take (one of) this order's payments back by itself? Their clock may differ from ours; they have the last word. */
+function boutique_zp_reversible( WC_Order $o ) {
+	foreach ( boutique_zp_attempts( $o ) as $a ) {
+		if ( 'paid' === $a['state'] && time() - ( $a['paid_at'] ?? $a['at'] ) < BOUTIQUE_ZP_REVERSE ) { return true; }
+	}
+	return false;
+}
+
+/** Asked Zarinpal to return money, and the answer never came? Then nobody may return it a second time yet. */
+function boutique_zp_returning( WC_Order $o ) {
+	foreach ( boutique_zp_owed( $o ) as $r ) {
+		if ( ! empty( $r['asked'] ) && time() - $r['asked'] < BOUTIQUE_ZP_GIVE_UP ) { return true; }
+	}
+	return false;
+}
+
+/** True while the owner's «لغو و برگرداندن پول» is running. */
+function boutique_zp_giving_back( $set = null ) {
+	static $on = false;
+	if ( null !== $set ) { $on = $set; }
+	return $on;
+}
+
+/**
+ * Return everything owed on this order through Zarinpal.
+ *   done     all of it went back
+ *   manual   a clear "no" (too late, the bank can't, IP not registered): she does it in the panel
+ *   unclear  no answer; the cron job finds out, and until then the reminder says to wait
+ */
+function boutique_zp_reverse( $order_id ) {
+	return boutique_zp_locked( $order_id, function () use ( $order_id ) {
+		$o   = boutique_zp_fresh( $order_id );
+		$all = [];
+		$why = '';
+		foreach ( $o ? boutique_zp_owed( $o ) : [] as $ref => $r ) {
+			$authority = boutique_zp_authority_of( $o, $ref );
+			$a         = $authority ? boutique_zp_attempts( $o )[ $authority ] : [];
+			if ( ! $a || ( empty( $r['asked'] ) && time() - ( $a['paid_at'] ?? $a['at'] ) >= BOUTIQUE_ZP_REVERSE ) ) {
+				$all[] = 'manual';
+				$why   = $why ?: boutique_zp_reason( -63 );
+				continue;
+			}
+			// Written down first: if we crash or time out right after this, we know money may be on its way.
+			$before = ! empty( $r['asked'] );
+			boutique_zp_owed_set( $o, $ref, [ 'asked' => time() ] );
+			[ $code ] = boutique_zp_call( 'reverse', [ 'authority' => $authority ], 20 );
+			$status   = '';
+			if ( 100 !== $code ) {                                                       // refused, or no answer: what does Zarinpal have on record?
+				[ $c, $data ] = boutique_zp_call( 'inquiry', [ 'authority' => $authority ], 10 );
+				$status = 100 === $c ? strtoupper( (string) ( $data['status'] ?? '' ) ) : '';
+			}
+			$o = boutique_zp_fresh( $order_id );                                         // the calls took a while
+			if ( ! $o ) { return 'unclear'; }
+			if ( 100 === $code || 'REVERSED' === $status ) {
+				boutique_zp_returned( $o, $ref, $authority );
+				$o     = boutique_zp_fresh( $order_id );
+				$all[] = 'done';
+			} elseif ( $code < 0 && ! ( $before || -61 === $code ) || $code < 0 && in_array( $status, [ 'PAID', 'VERIFIED' ], true ) ) {
+				boutique_zp_owed_set( $o, $ref, [ 'asked' => 0 ] );
+				$all[] = 'manual';
+				$why   = boutique_zp_reason( $code );
+			} else {
+				$all[] = 'unclear';
+			}
+		}
+		if ( ! $all ) { return 'manual'; }                                               // never say "returned" when nothing was
+		$result = in_array( 'unclear', $all, true ) ? 'unclear' : ( in_array( 'manual', $all, true ) ? 'manual' : 'done' );
+		if ( 'manual' === $result ) {
+			$o->add_order_note( "پول این سفارش خودکار برنگشت: {$why}. از پنل زرین‌پال آن را برگردانید." );
+			boutique_zp_alert( '💳 پول سفارش #' . boutique_fa_digits( $order_id ) . " خودکار برنگشت: {$why}. لطفاً از پنل زرین‌پال آن را به مشتری برگردانید." );
+		} elseif ( 'unclear' === $result ) {
+			$o->add_order_note( 'زرین‌پال جواب نداد که پول برگشت یا نه. سایت هر ۵ دقیقه می‌پرسد؛ فعلاً پول را دستی برنگردانید.' );
+		}
+		return $result;
+	} ) ?? 'unclear';
+}
+
+/** Zarinpal gave this payment back: off the list, and the order is «برگشت وجه» once nothing is owed. */
+function boutique_zp_returned( WC_Order $o, $ref, $authority ) {
+	$rial = boutique_zp_owed( $o )[ $ref ]['rial'] ?? 0;
+	boutique_zp_put( $o, $authority, [ 'state' => 'returned' ] );
+	boutique_zp_owed_set( $o, $ref, null );
+	boutique_zp_log( "order {$o->get_id()}: reversed $authority, ref $ref" );
+	$note = boutique_money( $rial / 10 ) . " از طریق زرین‌پال به کارت مشتری برگشت (کد پیگیری {$ref}).";
+	$o->has_status( 'cancelled' ) && ! boutique_zp_owed( $o ) ? $o->update_status( 'refunded', $note ) : $o->add_order_note( $note );
+}
+
+/** The cron job: a refund we never got an answer about. */
+function boutique_zp_reverse_check( $order_id ) {
+	boutique_zp_locked( $order_id, function () use ( $order_id ) {
+		$o = boutique_zp_fresh( $order_id );
+		foreach ( $o ? boutique_zp_owed( $o ) : [] as $ref => $r ) {
+			$authority = boutique_zp_authority_of( $o, $ref );
+			if ( empty( $r['asked'] ) || ! $authority ) { continue; }
+			[ $code, $data ] = boutique_zp_call( 'inquiry', [ 'authority' => $authority ], 10 );
+			$status = 100 === $code ? strtoupper( (string) ( $data['status'] ?? '' ) ) : '';
+			$o      = boutique_zp_fresh( $order_id );
+			if ( ! $o ) { return; }
+			if ( 'REVERSED' === $status ) {
+				boutique_zp_returned( $o, $ref, $authority );
+				$o = boutique_zp_fresh( $order_id );
+			} elseif ( in_array( $status, [ 'PAID', 'VERIFIED' ], true ) && time() - $r['asked'] > 10 * MINUTE_IN_SECONDS ) {
+				boutique_zp_owed_set( $o, $ref, [ 'asked' => 0 ] );                          // surely not on its way any more
+				$o->add_order_note( 'پول این سفارش خودکار برنگشت. از پنل زرین‌پال آن را برگردانید.' );
+				boutique_zp_alert( '💳 پول سفارش #' . boutique_fa_digits( $order_id ) . ' خودکار برنگشت. لطفاً از پنل زرین‌پال آن را به مشتری برگردانید.' );
+			}
+		}
+	} );
+}
+
+/** The owner cancels a paid order: cancel it, then send the money back. Returns boutique_zp_reverse()'s result. */
+function boutique_zp_cancel_and_return( WC_Order $o, $note ) {
+	boutique_zp_giving_back( true );
+	$o->update_status( 'cancelled', $note );                                           // puts the payment on the list
+	boutique_zp_giving_back( false );
+	return boutique_zp_reverse( $o->get_id() );
+}
 
 // Deleting an order whose payment result we're still waiting for: nobody would ask Zarinpal again.
 $boutique_zp_gone = function ( $id ) {
@@ -623,9 +780,11 @@ function boutique_zp_status_chip( WC_Order $o ) {
 }
 
 /** Cancelling a paid order: says plainly that the money has to go back. False = not a paid online order. */
-function boutique_zp_cancel_form( WC_Order $o, $label = 'لغو سفارش' ) {
+function boutique_zp_cancel_form( WC_Order $o ) {
 	if ( ! boutique_zp_paid_chip( $o ) ) { return false; }
-	boutique_step_form( $o, 'cancelled', $label, 'b-btn b-btn--quiet', false, 'مشتری ' . boutique_money( $o->get_total() ) . ' آنلاین پرداخت کرده. اگر لغو کنید، باید این پول را از پنل زرین‌پال برگردانید. لغو شود؟' );
+	boutique_step_form( $o, 'cancelled', 'لغو و برگرداندن پول', 'b-btn b-btn--quiet', false, 'مشتری ' . boutique_money( $o->get_total() ) . ' آنلاین پرداخت کرده. ' . ( boutique_zp_reversible( $o )
+		? 'سفارش لغو می‌شود و این پول همین حالا خودکار به کارت مشتری برمی‌گردد. مطمئنید؟'
+		: 'چون بیشتر از ۳۰ دقیقه گذشته، بعد از لغو باید خودتان این پول را از پنل زرین‌پال برگردانید. لغو شود؟' ) );
 	return true;
 }
 
@@ -641,7 +800,7 @@ add_action( 'boutique_today_top', function () {
 		echo '<p><span class="b-chip b-chip--late">' . esc_html( $o->get_meta( '_boutique_zp_odd' ) ) . '</span></p><div class="b-order__actions">'
 			. '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">' . wp_nonce_field( 'boutique_zp_keep_' . $o->get_id(), '_wpnonce', true, false )
 			. '<input type="hidden" name="action" value="boutique_zp_keep"><input type="hidden" name="order_id" value="' . (int) $o->get_id() . '"><button type="submit" class="b-btn">لباس را دارم، آماده می‌کنم</button></form>';
-		boutique_zp_cancel_form( $o, 'لغو و برگرداندن پول' );
+		boutique_zp_cancel_form( $o );
 		echo '</div></article>';
 	}
 	echo '</section>';
@@ -670,8 +829,13 @@ add_action( 'boutique_today_top', function () {
 	foreach ( $orders as $o ) {
 		echo '<article class="b-order">';
 		boutique_order_line( $o );
-		foreach ( (array) $o->get_meta( '_boutique_zp_refund' ) as $ref => $r ) {
+		$wait = boutique_zp_returning( $o );
+		foreach ( boutique_zp_owed( $o ) as $ref => $r ) {
 			echo '<p><span class="b-chip b-chip--late">' . esc_html( $r['why'] . '؛ ' . boutique_money( $r['rial'] / 10 ) . ' را برگردانید' ) . '</span> کد پیگیری: <bdi dir="ltr">' . esc_html( $ref ) . '</bdi></p>';
+		}
+		if ( $wait ) {                                                                 // a second refund by hand now could pay the customer twice
+			echo '<p class="b-hint"><strong>زرین‌پال هنوز نگفته پول برگشت یا نه؛ فعلاً دستی برنگردانید.</strong> سایت هر ۵ دقیقه می‌پرسد و نتیجه همین‌جا می‌آید.</p></article>';
+			continue;
 		}
 		echo '<div class="b-order__actions"><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'پول را در پنل زرین‌پال برگردانده‌اید؟\')">'
 			. wp_nonce_field( 'boutique_zp_refund_' . $o->get_id(), '_wpnonce', true, false )
@@ -684,7 +848,7 @@ add_action( 'admin_post_boutique_zp_refund', function () {
 	check_admin_referer( 'boutique_zp_refund_' . $id );
 	if ( ! current_user_can( 'edit_shop_orders' ) ) { wp_die( 'دسترسی ندارید.' ); }
 	$o = wc_get_order( $id );
-	if ( $o && $o->get_meta( '_boutique_zp_refund' ) ) {
+	if ( $o && $o->get_meta( '_boutique_zp_refund' ) && ! boutique_zp_returning( $o ) ) {
 		$o->delete_meta_data( '_boutique_zp_refund' );
 		$o->save_meta_data();
 		$note = 'پول برگردانده شد (ثبت توسط ' . wp_get_current_user()->display_name . ').';
@@ -698,7 +862,7 @@ add_action( 'admin_post_boutique_zp_refund', function () {
 add_action( 'woocommerce_admin_order_data_after_billing_address', function ( $o ) {
 	$all = $o instanceof WC_Order ? boutique_zp_attempts( $o ) : [];
 	if ( ! $all ) { return; }
-	$names = [ 'open' => 'نامشخص یا نیمه‌کاره', 'paid' => 'پرداخت شد', 'refused' => 'پذیرفته نشد', 'dead' => 'پرداخت نشد', 'unknown' => 'در پنل زرین‌پال بررسی کنید' ];
+	$names = [ 'open' => 'نامشخص یا نیمه‌کاره', 'paid' => 'پرداخت شد', 'returned' => 'پول برگشت', 'refused' => 'پذیرفته نشد', 'dead' => 'پرداخت نشد', 'unknown' => 'در پنل زرین‌پال بررسی کنید' ];
 	echo '<p><strong>پرداخت آنلاین (زرین‌پال):</strong></p>';
 	foreach ( $all as $authority => $a ) {
 		echo '<p>' . esc_html( wp_date( 'j F، H:i', $a['at'] ) . ' — ' . boutique_money( $a['rial'] / 10 ) . ' — ' . ( $names[ $a['state'] ] ?? $a['state'] ) )

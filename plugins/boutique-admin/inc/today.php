@@ -21,7 +21,14 @@ add_action( 'admin_post_boutique_order_step', function () {
 	$to    = sanitize_key( $_POST['to'] ?? '' );
 	if ( ! $order || ! in_array( $to, [ 'processing', 'ready', 'completed', 'cancelled' ], true ) ) { wp_die( 'سفارش پیدا نشد.' ); }
 
+	// An old tab, or a second tap: a cancelled order must not come back to life, or be refunded again.
+	if ( $order->has_status( [ 'cancelled', 'refunded' ] ) ) {
+		wp_safe_redirect( admin_url( 'admin.php?page=boutique-today' ) );
+		exit;
+	}
+
 	$user = wp_get_current_user()->display_name;
+	$done = $to;
 	if ( 'ready' === $to ) {
 		// Pickup order packed and waiting at the shop. Customer sees it in «پیگیری سفارش».
 		$order->update_meta_data( '_boutique_ready', time() );
@@ -41,11 +48,13 @@ add_action( 'admin_post_boutique_order_step', function () {
 		$order->update_status( 'completed', "تحویل پیک شد (ثبت توسط {$user})." );
 	} elseif ( 'processing' === $to ) {
 		$order->update_status( 'processing', "واریز تأیید شد (ثبت توسط {$user})." );
+	} elseif ( boutique_zp_paid_chip( $order ) ) {
+		$done = 'money-' . boutique_zp_cancel_and_return( $order, "لغو شد (ثبت توسط {$user})." );
 	} else {
 		$order->update_status( 'cancelled', "لغو شد (ثبت توسط {$user})." );
 	}
 
-	wp_safe_redirect( add_query_arg( [ 'page' => 'boutique-today', 'done' => $to, 'order' => $id ], admin_url( 'admin.php' ) ) );
+	wp_safe_redirect( add_query_arg( [ 'page' => 'boutique-today', 'done' => $done, 'order' => $id ], admin_url( 'admin.php' ) ) );
 	exit;
 } );
 
@@ -114,7 +123,8 @@ function boutique_today_page() {
 	$pickups = array_filter( $processing, 'boutique_order_is_pickup' );
 
 	$done   = sanitize_key( $_GET['done'] ?? '' );
-	$notice = [ 'processing' => 'واریز تأیید شد؛ سفارش به «آماده ارسال» یا «تحویل حضوری» رفت.', 'ready' => 'ثبت شد؛ مشتری در «پیگیری سفارش» می‌بیند که سفارش آماده است. یک تماس هم بگیرید.', 'completed' => 'ثبت شد؛ مشتری در «پیگیری سفارش» وضعیت جدید را می‌بیند.', 'cancelled' => 'سفارش لغو شد و موجودی برگشت.' ][ $done ] ?? '';
+	$notice = [ 'processing' => 'واریز تأیید شد؛ سفارش به «آماده ارسال» یا «تحویل حضوری» رفت.', 'ready' => 'ثبت شد؛ مشتری در «پیگیری سفارش» می‌بیند که سفارش آماده است. یک تماس هم بگیرید.', 'completed' => 'ثبت شد؛ مشتری در «پیگیری سفارش» وضعیت جدید را می‌بیند.', 'cancelled' => 'سفارش لغو شد و موجودی برگشت.',
+		'money-done' => 'سفارش لغو شد و پول به کارت مشتری برگشت. کار دیگری لازم نیست.', 'money-manual' => 'سفارش لغو شد، ولی پول خودکار برنگشت. پایین در «برگرداندن پول» ببینید چه کار کنید.', 'money-unclear' => 'سفارش لغو شد. زرین‌پال هنوز نگفته پول برگشت یا نه؛ فعلاً دستی برنگردانید.' ][ $done ] ?? '';
 	?>
 	<div class="wrap b-wrap">
 		<header class="b-head">

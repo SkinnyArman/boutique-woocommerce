@@ -197,7 +197,7 @@ Run the tests before every deploy and after every WordPress, WooCommerce or plug
 - **Test mode is automatic:** `localhost` always uses Zarinpal's sandbox, a real domain always uses the real gateway. There is no switch to forget.
 - **An order is paid only after Zarinpal confirms it** to the server. Payments the site can't fulfil (sold at the till meanwhile, cancelled, price changed) are never confirmed, so the bank returns the money by itself.
 - **Customers who pay but don't come back** are found by a job every 5 minutes. It needs WordPress's cron to really run every 5 minutes (a server cron job calling `wp-cron.php`).
-- **Refunds are made by hand** in Zarinpal's panel; «امروز» lists what still has to go back.
+- **Refunds:** «لغو و برگرداندن پول» sends the whole payment back by itself in the first 30 minutes (Zarinpal's "reverse"; register the server's outgoing IP in their panel first). Later, or if the bank refuses, it's done by hand in Zarinpal's panel; «امروز» lists what still has to go back.
 - **Before a release** pay through their real test server: `node tests/sandbox-zarinpal.js`.
 
 ## Deploying
