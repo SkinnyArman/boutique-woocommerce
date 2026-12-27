@@ -82,6 +82,15 @@ test.describe('ویترین سایت', () => {
     await expect(page.locator('main')).not.toContainText('اینماد');
   });
 
+  test('هر جا ساعت کاری هست، «قبل از آمدن تماس بگیرید» هم هست', async ({ page }) => {
+    for (const [path, sel] of [['/', '.b-visit'], ['/contact/', '.b-contact__info'], ['/faq/', 'main']]) {
+      await page.goto(path);
+      const box = page.locator(sel).first();
+      expect(await box.textContent(), path).toMatch(/ساعات کاری[\s\S]*قبل از آمدن با[\s\S]*تا مطمئن شوید هستیم/);
+      expect(await box.locator('a[href^="tel:"]').count(), path).toBeGreaterThan(0);
+    }
+  });
+
   test('صفحه‌های اصلی باز می‌شوند', async ({ page }) => {
     for (const path of ['/shop/', '/product-category/evening/', '/cart/', '/about/', '/contact/', '/terms/', '/my-account/']) {
       const res = await page.goto(path);

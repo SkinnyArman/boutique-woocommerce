@@ -29,7 +29,6 @@ const shots = process.argv[2];
     const shot = (n) => shots && page.screenshot({ path: `${shots}/zp-${n}.png`, fullPage: n !== 'bank' });
     await page.goto(url, { waitUntil: 'networkidle' });
     await shot('pay');
-    if (await page.locator('#terms').count()) await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/sandbox\.zarinpal\.com/, { timeout: 40_000 });
     await shot('bank');

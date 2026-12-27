@@ -39,12 +39,9 @@ test('خرید مهمان با کارت به کارت: سفارش ثبت و مو
   await expect(page.locator('#shipping_method li').first()).toBeVisible();
   await expect(page.locator('.wc_payment_methods')).toContainText('کارت به کارت');
   await expect(page.locator('.wc_payment_methods')).not.toContainText('پرداخت در محل');   // no card reader
-  // Terms open in a dialog, not inside the form.
-  await page.click('a.woocommerce-terms-and-conditions-link');
-  await expect(page.locator('dialog#b-terms')).toBeVisible();
-  await expect(page.locator('dialog#b-terms')).toContainText('ثبت سفارش');
-  await page.click('.b-terms__close');
-  await expect(page.locator('dialog#b-terms')).toBeHidden();
+  // No rules checkbox (it put buyers off); the rules stay one click away in the footer.
+  await expect(page.locator('#terms, [name="terms-field"], .woocommerce-terms-and-conditions-wrapper')).toHaveCount(0);
+  await expect(page.locator('footer a[href*="/terms/"]').first()).toBeVisible();
   expect(page.url()).toMatch(/checkout/);
   await expect(page.locator('label[for="billing_phone"]')).toContainText('شماره موبایل');
 
@@ -55,7 +52,6 @@ test('خرید مهمان با کارت به کارت: سفارش ثبت و مو
   await page.fill('#billing_postcode', '1234567890');
   await settle(page);
   await page.check('#payment_method_bacs');
-  await page.check('#terms');
 
   // Mobile number is required.
   await page.click('#place_order');
@@ -64,7 +60,6 @@ test('خرید مهمان با کارت به کارت: سفارش ثبت و مو
 
   await page.fill('#billing_phone', '09120000000');
   await settle(page);
-  if (!(await page.isChecked('#terms'))) await page.check('#terms');
   await page.click('#place_order');
   await page.waitForURL(/order-received\/(\d+)/, { timeout: 30_000 });
   const orderId = Number(page.url().match(/order-received\/(\d+)/)[1]);

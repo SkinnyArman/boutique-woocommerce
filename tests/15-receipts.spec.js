@@ -28,7 +28,6 @@ test.describe.serial('رسید کارت به کارت', () => {
     await settle(page);
     await page.locator('#shipping_method li', { hasText: 'پست پیشتاز' }).locator('input').check();   // Post
     await settle(page);
-    await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/order-received\/(\d+)/, { timeout: 30_000 });
     id = Number(page.url().match(/order-received\/(\d+)/)[1]);

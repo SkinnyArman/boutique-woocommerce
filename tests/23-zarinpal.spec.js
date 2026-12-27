@@ -238,7 +238,6 @@ test.describe('زرین‌پال: مسیر مشتری', () => {
     await expect(mark).toBeVisible();
     expect(await mark.evaluate((i) => i.naturalWidth > 0 && new URL(i.src).origin === location.origin)).toBe(true);   // loaded, from our own site
     if (process.env.SHOT) for (const w of [1280, 390]) { await page.setViewportSize({ width: w, height: 900 }); await page.locator('#payment').screenshot({ path: `${process.env.SHOT}-${w}.png` }); }
-    if (!(await page.isChecked('#terms'))) await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/bank=\/pg\/StartPay\/S/, { timeout: 30_000 });
     const auth = page.url().split('/').pop();
@@ -271,7 +270,6 @@ test.describe('زرین‌پال: مسیر مشتری', () => {
 
     // Pays this time.
     await page.click(`label[for="payment_method_${ID}"]`);
-    if (await page.locator('#terms').count()) await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/StartPay/);
     const auth = page.url().split('/').pop();

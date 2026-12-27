@@ -33,14 +33,3 @@ jQuery(function ($) {
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   });
 });
-
-/* Terms open in a dialog instead of unfolding inside the form. */
-(function () {
-  var d = document.getElementById('b-terms');
-  if (!d || !d.showModal) return;
-  document.body.addEventListener('click', function (e) {
-    var a = e.target.closest('a.woocommerce-terms-and-conditions-link');
-    if (a) { e.preventDefault(); e.stopPropagation(); d.showModal(); return; }
-    if (e.target.closest('.b-terms__close') || e.target === d) d.close();
-  }, true);
-})();

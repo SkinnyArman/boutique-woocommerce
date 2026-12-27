@@ -22,7 +22,6 @@ test.describe.serial('اعلان بله', () => {
     await page.waitForLoadState('networkidle'); await expect(page.locator('.blockUI')).toHaveCount(0);
     await page.locator('input[name^="shipping_method"][value^="local_pickup"]').first().check();
     await page.waitForLoadState('networkidle'); await expect(page.locator('.blockUI')).toHaveCount(0);
-    await page.check('#terms');
     await page.click('#place_order');
     await page.waitForURL(/order-received\/(\d+)/);
     const id = page.url().match(/order-received\/(\d+)/)[1];

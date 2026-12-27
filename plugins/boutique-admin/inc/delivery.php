@@ -226,19 +226,10 @@ add_action( 'admin_footer', function () {
 	<?php
 } );
 
-/* ------------------------------------------------- Checkout: terms in a dialog */
-// WooCommerce unfolds the whole terms page inside the checkout form; show it in a dialog instead.
-add_action( 'wp_loaded', function () {
-	remove_action( 'woocommerce_checkout_terms_and_conditions', 'wc_terms_and_conditions_page_content', 30 );
-} );
-add_action( 'wp_footer', function () {
-	if ( ! function_exists( 'is_checkout' ) || ! is_checkout() || is_order_received_page() ) { return; }
-	$page = get_post( wc_terms_and_conditions_page_id() );
-	if ( ! $page ) { return; }
-	echo '<dialog class="b-terms" id="b-terms" aria-labelledby="b-terms-title"><div class="b-terms__head"><h2 id="b-terms-title">'
-		. esc_html( $page->post_title ) . '</h2><button type="button" class="b-terms__close" aria-label="بستن">×</button></div><div class="b-terms__body">'
-		. wc_format_content( wp_kses_post( $page->post_content ) ) . '</div></dialog>';
-} );
+/* ------------------------------------------------- Checkout: no rules checkbox */
+// The owner's choice: it put buyers off. The rules page stays linked in the footer. Without the box in the
+// form, WooCommerce doesn't ask for it either (it only checks when the hidden «terms-field» is sent).
+add_filter( 'woocommerce_checkout_show_terms', '__return_false' );
 
 /* ------------------------------------------------- Cart: full address from the address dialog */
 // WooCommerce's cart calculator only knows province/city/postcode; our dialog adds the street.

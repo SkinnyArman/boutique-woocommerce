@@ -343,6 +343,11 @@ add_shortcode( 'boutique_new', function () {
 } );
 
 /* ---------------------------------------------------------------- Visit */
+/** Shown wherever the opening hours are. */
+function boutique_call_first() {
+	return 'لطفاً قبل از آمدن با <a href="tel:' . esc_attr( BOUTIQUE_PHONE ) . '" style="color:inherit;text-decoration:underline"><bdi dir="ltr">' . esc_html( boutique_fa( BOUTIQUE_PHONE ) ) . '</bdi></a> تماس بگیرید تا مطمئن شوید هستیم.';
+}
+
 add_shortcode( 'boutique_visit', function () {
 	$contact = get_permalink( get_page_by_path( 'contact' ) );
 	ob_start(); ?>
@@ -351,7 +356,7 @@ add_shortcode( 'boutique_visit', function () {
 			<h2 id="b-visit-title"><?php echo wp_kses( boutique_shop( 'visit_title' ), [ 'br' => [] ] ); ?></h2>
 			<dl class="b-visit__facts">
 				<div><dt>آدرس</dt><dd><?php echo esc_html( BOUTIQUE_ADDRESS ); ?></dd></div>
-				<div><dt>ساعات کاری</dt><dd><?php echo esc_html( BOUTIQUE_HOURS ); ?></dd></div>
+				<div><dt>ساعات کاری</dt><dd><?php echo esc_html( BOUTIQUE_HOURS ) . '<br>' . boutique_call_first(); ?></dd></div>
 			</dl>
 			<div class="b-visit__actions">
 				<?php if ( BOUTIQUE_MAP_URL ) : ?><a class="b-btn b-btn--light" href="<?php echo esc_url( BOUTIQUE_MAP_URL ); ?>" target="_blank" rel="noopener">مسیریابی با نشان</a><?php endif; ?>
@@ -399,7 +404,7 @@ add_shortcode( 'boutique_contact', function () {
 		'موبایل و هماهنگی خرید' => $c['phone'] ? $ltr( 'tel:' . $c['phone'], boutique_fa( $c['phone'] ) ) : '',
 		'سفارش و پرو در تلگرام' => $c['telegram_order'] ? $ltr( 'https://t.me/' . $c['telegram_order'], '@' . $c['telegram_order'] ) : '',
 		'ایمیل'                => $c['email'] ? $ltr( 'mailto:' . $c['email'], $c['email'] ) : '',
-		'ساعات کاری'           => $c['hours'] ? esc_html( $c['hours'] ) : '',
+		'ساعات کاری'           => $c['hours'] ? esc_html( $c['hours'] ) . ( $c['phone'] ? '. ' . boutique_call_first() : '' ) : '',
 		'تحویل حضوری و پرو'    => 'سفارش آنلاین را می‌توانید از فروشگاه تحویل بگیرید و همان‌جا پرو کنید.',
 	] );
 	$out = '<ul class="wp-block-list">';

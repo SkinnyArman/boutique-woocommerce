@@ -33,7 +33,6 @@ async function checkoutWith(page, { city, method, extra }) {
   if (extra) await extra();
   await expect(page.locator('#payment_method_cod')).toHaveCount(0);   // no paying on delivery
   if (!(await page.locator('#payment_method_bacs').isChecked())) await page.click('label[for="payment_method_bacs"]');
-  await page.check('#terms');
   await page.click('#place_order');
   await page.waitForURL(/order-received\/(\d+)/, { timeout: 30_000 });
   return Number(page.url().match(/order-received\/(\d+)/)[1]);
