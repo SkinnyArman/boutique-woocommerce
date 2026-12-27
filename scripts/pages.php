@@ -15,6 +15,7 @@ function boutique_page( $slug, $title, $content, $hide_title = false ) {
 		'post_name'    => $slug,
 		'post_title'   => $title,
 		'post_content' => $content,
+		'post_excerpt' => '', // the theme would print it under the title
 	];
 	if ( $existing ) {
 		$data['ID'] = $existing->ID;
@@ -63,8 +64,11 @@ update_option( 'show_on_front', 'page' );
 update_option( 'page_on_front', $home_id );
 
 /* ---------------------------------------------------------- Info pages */
+// «## » = heading (smaller than the page title), «**» = bold line, anything else = a paragraph.
 $about_id = boutique_page( 'about', 'درباره ما',
-	implode( '', array_map( 'p', (array) boutique_shop( 'about' ) ) )
+	implode( '', array_map( fn( $t ) => str_starts_with( $t, '## ' )
+		? "<!-- wp:heading {\"style\":{\"typography\":{\"fontSize\":\"24px\"}}} -->\n<h2 class=\"wp-block-heading\" style=\"font-size:24px\">" . substr( $t, 3 ) . "</h2>\n<!-- /wp:heading -->\n\n"
+		: p( str_starts_with( $t, '**' ) ? '<strong>' . substr( $t, 2 ) . '</strong>' : $t ), (array) boutique_shop( 'about' ) ) )
 );
 
 // Contact: info on one side, a compact map on the other (stacks on phones).
